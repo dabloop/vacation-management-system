@@ -1,0 +1,88 @@
+name: vacation-mgmt
+
+# Full stack:       docker compose up --build        -> http://localhost:3000
+# Infra only (dev): docker compose up -d postgres rabbitmq
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-vacation}:${POSTGRES_PASSWORD:-vacation}@postgres:5432/${POSTGRES_DB:-vacation}
+  RABBITMQ_URL: amqp://${RABBITMQ_USER:-vacation}:${RABBITMQ_PASSWORD:-vacation}@rabbitmq:5672/
+  JWT_SECRET: ${JWT_SECRET:-change-me-in-real-deployments}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vacation}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vacation}
+      POSTGRES_DB: ${POSTGRES_DB:-vacation}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-vacation}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-vacation}
+    ports:
+      - "5672:5672"    # AMQP (apps connect here)
+      - "15672:15672"  # management UI: http://localhost:15672
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # One-shot job: apply migrations + seed demo data, then exit.
+  # Kept out of the API's startup so several API replicas never race to migrate.
+  migrate:
+    build: ./backend
+    command: sh -c "alembic upgrade head && python -m app.seed"
+    environment: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: ./backend
+    environment: *backend-env
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    build: ./backend
+    command: python -m app.worker
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:

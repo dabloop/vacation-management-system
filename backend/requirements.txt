@@ -1,0 +1,22 @@
+# Web framework + ASGI server
+fastapi==0.115.*
+uvicorn[standard]==0.32.*
+
+# Database: ORM, migrations, Postgres driver (psycopg 3)
+sqlalchemy==2.0.*
+alembic==1.14.*
+psycopg[binary]==3.2.*
+
+# Settings from env vars / .env, with validation
+pydantic-settings==2.6.*
+
+# Auth: JWT encode/decode + password hashing (argon2id)
+pyjwt==2.10.*
+pwdlib[argon2]==0.2.*
+
+# RabbitMQ client (AMQP 0-9-1)
+pika==1.3.*
+
+# Tests
+pytest==8.3.*
+httpx==0.28.*
