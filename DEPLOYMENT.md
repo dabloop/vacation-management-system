@@ -18,11 +18,21 @@
 | PostgreSQL 17 | Render Postgres | `render.yaml` (`databases:`) |
 | RabbitMQ | CloudAMQP | URL entered in Render (secret) |
 
+### Two Render Blueprints
+
+| File | Cost | Layout | Migrations |
+|---|---|---|---|
+| `render.yaml` (default, **free demo**) | $0 | ONE free web service runs the API and the worker as two processes (`backend/start-all.sh`, the worker is restarted if it exits) + free Postgres 17 | at container start, before the API starts; a Postgres advisory lock prevents concurrent runs |
+| `render.production.yaml` | about $20/month | separate API web service + background worker + paid Postgres with backups | pre-deploy command, once per deploy |
+
+Free limits: the service sleeps after about 15 minutes without traffic (the next request takes about 1 minute to wake it), and the free database is deleted after 30 days. To use the production layout, enter `render.production.yaml` in the **Blueprint Path** field when creating the Blueprint. Everything below applies to both; where the free file differs, it says so.
+
 Local development is unchanged: `docker compose up --build` (see README). `docker-compose.yml` is for local use only.
 
 ## Cost (approximate, check the dashboards)
 
-Render: API Starter + Worker Starter + Postgres `basic-256mb`, roughly $20/month in total. Render's free plan can't be used: it has no background workers and no pre-deploy command, and free databases are deleted after 30 days. CloudAMQP and Cloudflare Pages have free plans.
+- `render.yaml`: $0 (Render free plan; CloudAMQP and Cloudflare Pages free plans).
+- `render.production.yaml`: API Starter + Worker Starter + Postgres `basic-256mb`, roughly $20/month, billed pro rata. Delete the services and the database when you're done.
 
 ## Order of steps
 
@@ -63,7 +73,7 @@ The queue (`vacation.request_decided`, durable) is created automatically by the 
    | vacation-api | `RABBITMQ_URL` | the `amqps://` URL from step 1 |
    | vacation-api | `CORS_ORIGINS` | frontend origin, e.g. `https://vacation-timeoff.pages.dev`. Exact scheme and host, no path, no trailing slash. Separate several origins with commas. |
    | vacation-api | `DEMO_PASSWORD` | password for the 7 demo accounts, at least 8 characters (see "Demo data") |
-   | vacation-worker | `RABBITMQ_URL` | the same `amqps://` URL |
+   | vacation-worker | `RABBITMQ_URL` | the same `amqps://` URL *(production file only; the free file has no separate worker)* |
 
 6. Click **Apply**. Render creates the database, builds the Docker image once per service and deploys. For the API, each deploy goes:
    1. build image,
@@ -219,3 +229,7 @@ The pre-deploy command runs `python -m app.seed` after migrations. It creates 7 
 | API crashes with `Invalid configuration` | The message lists exactly which variable is wrong. |
 | No notifications | vacation-worker logs: `RabbitMQ error … reconnecting` means a wrong `RABBITMQ_URL` (it must be identical on both services). In the API logs, `NOTIFICATION LOST` means the broker was down at publish time. |
 | First request after a while is slow | Starter instances don't sleep. Check the instance plan isn't "Free". |
+
+## Shutting down
+
+Render dashboard: delete **vacation-api**, **vacation-worker** (production file only) and **vacation-db** (Settings → Delete), then the Blueprint itself. Deleting a Blueprint doesn't delete its resources. Optionally delete the Cloudflare Pages project and the CloudAMQP instance.

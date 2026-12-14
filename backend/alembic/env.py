@@ -2,6 +2,7 @@ from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config
 from sqlalchemy import pool
+from sqlalchemy import text
 
 from alembic import context
 
@@ -73,6 +74,12 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        # Session-level advisory lock: if two processes start migrating at the
+        # same time (e.g. two instances booting), the second waits here and then
+        # finds nothing left to do. Released when the connection closes.
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SELECT pg_advisory_lock(7262001)"))
+            connection.commit()
         context.configure(
             connection=connection, target_metadata=target_metadata
         )

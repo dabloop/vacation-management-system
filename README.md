@@ -24,7 +24,7 @@ To reset all data: `docker compose down -v && docker compose up --build`.
 ## Production deployment
 
 Cloudflare Pages (frontend) + Render (API, worker, PostgreSQL 17) + CloudAMQP (RabbitMQ).
-Step-by-step guide, every setting and variable: **[DEPLOYMENT.md](DEPLOYMENT.md)**. Blueprint: `render.yaml`.
+Step-by-step guide, every setting and variable: **[DEPLOYMENT.md](DEPLOYMENT.md)**. Blueprints: `render.yaml` (free demo) and `render.production.yaml` (separate services, paid).
 `docker-compose.yml` is for local development only.
 
 ## Local development (hot reload)
