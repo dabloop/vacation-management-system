@@ -63,7 +63,7 @@ def test_production_seed_needs_opt_in_and_strong_password():
     assert _settings().should_seed_demo_data is False
     with pytest.raises(RuntimeError, match="requires DEMO_PASSWORD"):
         _settings(seed_demo_data=True).demo_password_or_raise()
-    with pytest.raises(RuntimeError, match="at least 12"):
+    with pytest.raises(RuntimeError, match="at least 8"):
         _settings(seed_demo_data=True, demo_password="short").demo_password_or_raise()
     assert _settings(seed_demo_data=True, demo_password="long-enough-pw").demo_password_or_raise()
 

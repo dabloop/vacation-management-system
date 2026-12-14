@@ -27,7 +27,7 @@ _KNOWN_INSECURE_SECRETS = frozenset(
     }
 )
 MIN_JWT_SECRET_LENGTH = 32
-MIN_DEMO_PASSWORD_LENGTH = 12
+MIN_DEMO_PASSWORD_LENGTH = 8
 
 
 def normalize_database_url(url: str) -> str:

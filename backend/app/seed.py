@@ -5,7 +5,7 @@ Dates are relative to today so the calendar always has something to show.
 
 Development: always seeds, password "password123".
 Production: seeds only when SEED_DEMO_DATA=true, with the password from
-DEMO_PASSWORD (required, at least 12 characters). Changing DEMO_PASSWORD later
+DEMO_PASSWORD (required, at least 8 characters). Changing DEMO_PASSWORD later
 does not change existing users' passwords.
 """
 

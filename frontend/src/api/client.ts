@@ -1,6 +1,8 @@
 // Thin fetch wrapper: adds the JWT, parses JSON, turns errors into ApiError.
 
-const BASE_URL = import.meta.env.VITE_API_URL ?? '/api'
+// Production (Cloudflare Pages): VITE_API_URL = full API origin, set at build time.
+// Local dev and the Docker/nginx setup: unset, so same-origin /api is used.
+const BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '')
 const TOKEN_KEY = 'timeoff.token'
 
 export class ApiError extends Error {

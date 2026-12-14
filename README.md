@@ -21,6 +21,12 @@ Other URLs: API docs (Swagger) http://localhost:8000/docs · RabbitMQ UI http://
 
 To reset all data: `docker compose down -v && docker compose up --build`.
 
+## Production deployment
+
+Cloudflare Pages (frontend) + Render (API, worker, PostgreSQL 17) + CloudAMQP (RabbitMQ).
+Step-by-step guide, every setting and variable: **[DEPLOYMENT.md](DEPLOYMENT.md)**. Blueprint: `render.yaml`.
+`docker-compose.yml` is for local development only.
+
 ## Local development (hot reload)
 
 ```bash
@@ -52,7 +58,7 @@ If the full Docker stack is running, stop its `api`/`web`/`worker` first (`docke
 
 ```bash
 cd backend
-pytest          # 57 tests, against a real Postgres "vacation_test" DB (created automatically)
+pytest          # 73 tests, against a real Postgres "vacation_test" DB (created automatically)
 ```
 
 ## Architecture
