@@ -3,10 +3,13 @@ name: vacation-mgmt
 # Full stack:       docker compose up --build        -> http://localhost:3000
 # Infra only (dev): docker compose up -d postgres rabbitmq
 
+# LOCAL DEVELOPMENT ONLY. Production uses render.yaml + DEPLOYMENT.md, where every
+# secret comes from the platform and no default below is used.
 x-backend-env: &backend-env
+  ENVIRONMENT: development
   DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-vacation}:${POSTGRES_PASSWORD:-vacation}@postgres:5432/${POSTGRES_DB:-vacation}
   RABBITMQ_URL: amqp://${RABBITMQ_USER:-vacation}:${RABBITMQ_PASSWORD:-vacation}@rabbitmq:5672/
-  JWT_SECRET: ${JWT_SECRET:-change-me-in-real-deployments}
+  JWT_SECRET: ${JWT_SECRET:-local-dev-only-insecure-jwt-secret-do-not-use-in-production}
 
 services:
   postgres:

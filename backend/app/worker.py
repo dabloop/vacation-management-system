@@ -18,6 +18,7 @@ Reliability choices:
 
 import json
 import logging
+import signal
 import time
 from datetime import date
 from typing import Any
@@ -73,6 +74,8 @@ def handle_request_decided(db: Session, event: dict[str, Any]) -> bool:
 def _on_message(channel: BlockingChannel, method: Basic.Deliver, _: BasicProperties, body: bytes) -> None:
     try:
         event = json.loads(body)
+        if not isinstance(event, dict):
+            raise ValueError("message is not a JSON object")
         if event.get("type") != "request.decided":
             raise ValueError(f"unexpected event type {event.get('type')!r}")
     except (json.JSONDecodeError, ValueError) as exc:
@@ -91,27 +94,75 @@ def _on_message(channel: BlockingChannel, method: Basic.Deliver, _: BasicPropert
         channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
 
 
-def run() -> None:
-    params = pika.URLParameters(get_settings().rabbitmq_url)
+class _Shutdown(Exception):
+    """Raised from the SIGTERM handler to leave start_consuming() cleanly."""
+
+
+def _raise_shutdown(signum: int, _frame: object) -> None:
+    raise _Shutdown(signal.Signals(signum).name)
+
+
+RECONNECT_INITIAL_DELAY = 1.0
+RECONNECT_MAX_DELAY = 30.0
+
+
+def run(connect=pika.BlockingConnection, sleep=time.sleep, max_iterations: int | None = None) -> None:
+    """Consume forever, reconnecting with exponential backoff on any broker error.
+
+    Platforms (Render, Fly, Docker) stop containers with SIGTERM: we stop
+    consuming and close the connection; unacked messages go back to the queue.
+    `connect`, `sleep` and `max_iterations` are injectable for tests.
+    """
+    params = pika.URLParameters(get_settings().rabbitmq_url)  # amqp:// or amqps://
     params.heartbeat = 30
-    while True:  # reconnect loop: survives broker restarts and startup ordering
+    params.blocked_connection_timeout = 60
+    delay = RECONNECT_INITIAL_DELAY
+    iterations = 0
+    while max_iterations is None or iterations < max_iterations:  # reconnect loop
+        iterations += 1
+        connection = None
         try:
-            connection = pika.BlockingConnection(params)
+            connection = connect(params)
             channel = connection.channel()
             channel.queue_declare(queue=REQUEST_DECIDED_QUEUE, durable=True)
             channel.basic_qos(prefetch_count=10)
             channel.basic_consume(queue=REQUEST_DECIDED_QUEUE, on_message_callback=_on_message)
             log.info("Worker listening on queue %r", REQUEST_DECIDED_QUEUE)
+            delay = RECONNECT_INITIAL_DELAY  # connected: reset the backoff
             channel.start_consuming()
-        except pika.exceptions.AMQPConnectionError as exc:
-            log.warning("RabbitMQ unavailable (%s), retrying in 3s", exc.__class__.__name__)
-            time.sleep(3)
-        except KeyboardInterrupt:
-            log.info("Worker stopped")
-            break
+            log.warning("Consumer stopped unexpectedly, reconnecting")
+        except (_Shutdown, KeyboardInterrupt) as exc:
+            log.info("Worker stopping (%s)", exc or "interrupt")
+            _close_quietly(connection)
+            return
+        except (pika.exceptions.AMQPError, OSError) as exc:
+            # Connection refused/lost, broker restart, channel closed by broker...
+            log.warning("RabbitMQ error (%s: %s), reconnecting in %.0fs", exc.__class__.__name__, exc, delay)
+        except Exception:
+            log.exception("Unexpected worker error, reconnecting in %.0fs", delay)
+        _close_quietly(connection)
+        sleep(delay)
+        delay = min(delay * 2, RECONNECT_MAX_DELAY)
+
+
+def _close_quietly(connection) -> None:
+    try:
+        if connection is not None and connection.is_open:
+            connection.close()
+    except Exception:  # already broken; nothing useful to do
+        pass
+
+
+def main() -> None:
+    settings = get_settings()
+    logging.basicConfig(
+        level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    logging.getLogger("pika").setLevel(logging.WARNING)
+    signal.signal(signal.SIGTERM, _raise_shutdown)
+    log.info("Starting notification worker (environment=%s)", settings.environment)
+    run()
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    logging.getLogger("pika").setLevel(logging.WARNING)
-    run()
+    main()

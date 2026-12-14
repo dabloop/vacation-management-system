@@ -1,7 +1,12 @@
 """Seed demo users and sample requests. Run: python -m app.seed
 
-Idempotent: if users already exist, it does nothing (safe to run on every start).
+Idempotent: if users already exist, it does nothing (safe to run on every deploy).
 Dates are relative to today so the calendar always has something to show.
+
+Development: always seeds, password "password123".
+Production: seeds only when SEED_DEMO_DATA=true, with the password from
+DEMO_PASSWORD (required, at least 12 characters). Changing DEMO_PASSWORD later
+does not change existing users' passwords.
 """
 
 import logging
@@ -9,13 +14,12 @@ from datetime import date, timedelta
 
 from sqlalchemy import func, select
 
+from app.config import get_settings
 from app.db import SessionLocal
 from app.models import RequestStatus, Role, User, VacationRequest
 from app.security import hash_password
 
 log = logging.getLogger("seed")
-
-DEMO_PASSWORD = "password123"
 
 USERS = [
     ("Ronit Shapira", "manager@company.test", Role.MANAGER),
@@ -43,12 +47,18 @@ REQUESTS = [
 
 
 def seed() -> None:
+    settings = get_settings()
+    if not settings.should_seed_demo_data:
+        log.info("Demo data disabled (SEED_DEMO_DATA is not true), skipping seed")
+        return
+    demo_password = settings.demo_password_or_raise()
+
     with SessionLocal() as db:
         if db.scalar(select(func.count()).select_from(User)):
             log.info("Users already exist, skipping seed")
             return
 
-        password_hash = hash_password(DEMO_PASSWORD)  # hash once, reuse (argon2 is slow on purpose)
+        password_hash = hash_password(demo_password)  # hash once, reuse (argon2 is slow on purpose)
         users = {
             email: User(full_name=name, email=email, role=role, password_hash=password_hash)
             for name, email, role in USERS
@@ -73,7 +83,8 @@ def seed() -> None:
                 )
             )
         db.commit()
-        log.info("Seeded %d users and %d requests (password: %s)", len(USERS), len(REQUESTS), DEMO_PASSWORD)
+        # Never log the password itself.
+        log.info("Seeded %d demo users and %d requests", len(USERS), len(REQUESTS))
 
 
 if __name__ == "__main__":

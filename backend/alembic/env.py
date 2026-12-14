@@ -22,7 +22,9 @@ from app import models  # noqa: F401  (import registers all tables on Base.metad
 from app.config import get_settings
 from app.db import Base
 
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+# "%" must be doubled: alembic's config uses ConfigParser interpolation, and
+# URL-encoded passwords from managed databases can contain "%".
+config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
 
 # Autogenerate compares this metadata (our models) to the live DB schema.
 target_metadata = Base.metadata

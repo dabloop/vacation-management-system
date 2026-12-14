@@ -12,6 +12,8 @@ from pathlib import Path
 BASE_URL = os.environ.get("TEST_DATABASE_SERVER_URL", "postgresql+psycopg://vacation:vacation@localhost:5432")
 TEST_DB = "vacation_test"
 os.environ["DATABASE_URL"] = f"{BASE_URL}/{TEST_DB}"
+os.environ["ENVIRONMENT"] = "development"
+os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-" + "x" * 32)
 
 from collections.abc import Iterator  # noqa: E402
 from typing import Any  # noqa: E402
