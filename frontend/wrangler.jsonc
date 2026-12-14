@@ -1,0 +1,12 @@
+// Cloudflare Workers (static assets) config, used when the frontend is deployed
+// as a Worker (*.workers.dev) instead of a Pages project. Build first
+// (npm run build, with VITE_API_URL set as a BUILD variable), then wrangler deploy.
+{
+  "name": "vacation-management-system",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // Client-side routes (/calendar, /my-requests...) fall back to index.html.
+    "not_found_handling": "single-page-application"
+  }
+}
