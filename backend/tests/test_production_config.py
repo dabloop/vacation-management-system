@@ -113,3 +113,30 @@ def test_worker_exits_cleanly_on_sigterm():
     sleeps: list[float] = []
     worker.run(connect=lambda _p: Conn(), sleep=sleeps.append, max_iterations=5)
     assert Conn.closed and sleeps == []
+
+
+def test_seed_can_reset_demo_passwords(db, monkeypatch):
+    from app import seed as seed_module
+    from app.config import get_settings
+    from app.models import User
+    from app.security import verify_password
+
+    monkeypatch.setenv("SEED_DEMO_DATA", "true")
+    monkeypatch.setenv("DEMO_PASSWORD", "first-password")
+    get_settings.cache_clear()
+    try:
+        seed_module.seed()
+        monkeypatch.setenv("DEMO_PASSWORD", "second-password")
+        get_settings.cache_clear()
+        seed_module.seed()  # users exist, no reset flag: unchanged
+        user = db.query(User).filter_by(email="manager@company.test").one()
+        assert verify_password("first-password", user.password_hash)
+
+        monkeypatch.setenv("DEMO_RESET_PASSWORDS", "true")
+        get_settings.cache_clear()
+        seed_module.seed()
+        db.expire_all()
+        user = db.query(User).filter_by(email="manager@company.test").one()
+        assert verify_password("second-password", user.password_hash)
+    finally:
+        get_settings.cache_clear()

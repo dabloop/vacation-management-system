@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     # SEED_DEMO_DATA=true, and then DEMO_PASSWORD is mandatory.
     seed_demo_data: bool | None = None
     demo_password: str | None = None
+    # One-off switch: on the next seed run, set every demo account's password
+    # to DEMO_PASSWORD (for a forgotten/changed demo password). Turn off afterwards.
+    demo_reset_passwords: bool = False
 
     @field_validator("database_url")
     @classmethod

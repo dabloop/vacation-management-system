@@ -192,6 +192,7 @@ To check by hand: log in as `noa@company.test`, create a request, log out, log i
 
 The pre-deploy command runs `python -m app.seed` after migrations. It creates 7 demo users (`manager@company.test`, `manager2@…`, `noa@…`, `daniel@…`, `yael@…`, `omer@…`, `tamar@…`) and sample requests, **only if the users table is empty**. Later deploys do nothing. Changing `DEMO_PASSWORD` afterwards does **not** change existing passwords.
 
+- **Forgot or changed the demo password?** Set `DEMO_PASSWORD` to the password you want, add `DEMO_RESET_PASSWORDS=true`, then Save, rebuild and deploy. All 7 demo accounts get that password. Remove `DEMO_RESET_PASSWORDS` afterwards.
 - **Public demo** (e.g. a portfolio or assignment): set `DEMO_PASSWORD` and the same `VITE_DEMO_PASSWORD`. Anyone can log in.
 - **Private:** use a strong `DEMO_PASSWORD`, set `VITE_SHOW_DEMO_ACCOUNTS=false`, and share the password privately.
 - **No demo data:** set `SEED_DEMO_DATA=false` on vacation-api *before the first deploy*. The app currently has no user sign-up or admin screen, so you'd create users with SQL or a script.

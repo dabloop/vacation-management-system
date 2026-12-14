@@ -12,7 +12,7 @@ does not change existing users' passwords.
 import logging
 from datetime import date, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.config import get_settings
 from app.db import SessionLocal
@@ -55,7 +55,16 @@ def seed() -> None:
 
     with SessionLocal() as db:
         if db.scalar(select(func.count()).select_from(User)):
-            log.info("Users already exist, skipping seed")
+            if settings.demo_reset_passwords:
+                result = db.execute(
+                    update(User)
+                    .where(User.email.in_([email for _, email, _ in USERS]))
+                    .values(password_hash=hash_password(demo_password))
+                )
+                db.commit()
+                log.warning("DEMO_RESET_PASSWORDS: reset the password of %d demo users", result.rowcount)
+            else:
+                log.info("Users already exist, skipping seed")
             return
 
         password_hash = hash_password(demo_password)  # hash once, reuse (argon2 is slow on purpose)
