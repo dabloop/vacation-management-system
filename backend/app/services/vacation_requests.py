@@ -8,7 +8,7 @@ from sqlalchemy import Select, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.errors import ConflictError, NotFoundError, RuleViolationError
-from app.models import RequestStatus, User, VacationRequest
+from app.models import PeopleDeduction, RequestStatus, User, VacationRequest
 from app.schemas import VacationRequestCreate
 
 # Statuses that "occupy" days. A rejected request frees the dates again.
@@ -123,6 +123,19 @@ def decide(
         db.rollback()
         existing = get_request(db, request_id)  # raises 404 if it doesn't exist
         raise ConflictError(f"This request was already {existing.status.value}")
+
+    if new_status == RequestStatus.APPROVED:
+        # Transactional outbox: the approval and the "deduct these days" job are
+        # committed together, so a crash can't leave one without the other.
+        # The People worker delivers the job later, with retries.
+        request = db.get(VacationRequest, request_id)
+        db.add(
+            PeopleDeduction(
+                vacation_request_id=request.id,
+                employee_id=request.employee_id,
+                days=request.days,
+            )
+        )
 
     db.commit()
     db.expire_all()  # make sure we re-read the updated row, not a stale cached object

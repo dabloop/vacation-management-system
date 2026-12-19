@@ -13,8 +13,9 @@ Two environments:
 import re
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Values that must never be used as a production JWT secret: placeholders from
@@ -26,6 +27,8 @@ _KNOWN_INSECURE_SECRETS = frozenset(
         "wshK392A43tiF54QqdpQMn6wy8NCEaWZsAwrZ0892HRooRLs5yhUByztKMdsMb",
     }
 )
+# Hosts that can only be the local mock. Production must name the real service.
+_NON_PRODUCTION_PEOPLE_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1", "people-mock"})
 MIN_JWT_SECRET_LENGTH = 32
 MIN_DEMO_PASSWORD_LENGTH = 8
 
@@ -47,6 +50,14 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://vacation:vacation@localhost:5432/vacation"
     rabbitmq_url: str = "amqp://vacation:vacation@localhost:5672/"
+
+    # People service (vacation balances), used only by app.people_worker.
+    # The URL has no default anywhere: a default pointing at the mock could end
+    # up "deducting" production vacations from a fake service.
+    people_api_url: str | None = None
+    people_api_token: SecretStr | None = None  # sent as "Authorization: Bearer ..."
+    people_timeout_seconds: float = Field(default=10, gt=0)  # deadline for one whole call
+    people_lease_seconds: float = Field(default=60, gt=0)  # how long a worker owns a job
 
     # No default on purpose: the API refuses to start without one (see
     # validate_for_api). The worker doesn't sign tokens, so it doesn't need it.
@@ -70,6 +81,11 @@ class Settings(BaseSettings):
     @classmethod
     def _normalize_db_url(cls, v: str) -> str:
         return normalize_database_url(v)
+
+    @field_validator("people_api_url", "people_api_token", mode="before")
+    @classmethod
+    def _blank_to_none(cls, v: object) -> object:
+        return (v.strip() or None) if isinstance(v, str) else v
 
     @field_validator("cors_origin_regex")
     @classmethod
@@ -129,6 +145,31 @@ class Settings(BaseSettings):
             for origin in origins:
                 if not origin.startswith("https://"):
                     problems.append(f"CORS origin {origin!r} must use https:// in production")
+
+        if problems:
+            raise RuntimeError("Invalid configuration:\n- " + "\n- ".join(problems))
+
+    def validate_for_people_worker(self) -> None:
+        """Checks only the People worker needs. The API runs without them: approvals
+        are queued in the outbox until a correctly configured worker delivers them."""
+        problems: list[str] = []
+        if not self.people_api_url:
+            problems.append("PEOPLE_API_URL is not set")
+        else:
+            url = urlsplit(self.people_api_url)
+            if url.scheme not in ("http", "https") or not url.hostname:
+                problems.append("PEOPLE_API_URL must be a valid http(s) URL")
+            elif self.is_production:
+                if url.hostname in _NON_PRODUCTION_PEOPLE_HOSTS:
+                    problems.append("PEOPLE_API_URL points at a local address or the mock in production")
+                if url.scheme != "https":
+                    problems.append("PEOPLE_API_URL must use https:// in production")
+            if url.username or url.password:
+                problems.append("PEOPLE_API_URL must not contain credentials; use PEOPLE_API_TOKEN")
+        # The lease must comfortably outlive a call, or healthy workers would
+        # lose their jobs to each other.
+        if self.people_lease_seconds < 2 * self.people_timeout_seconds:
+            problems.append("PEOPLE_LEASE_SECONDS must be at least twice PEOPLE_TIMEOUT_SECONDS")
 
         if problems:
             raise RuntimeError("Invalid configuration:\n- " + "\n- ".join(problems))

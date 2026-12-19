@@ -8,6 +8,7 @@ Validation lives in two layers on purpose:
 
 import enum
 from datetime import date, datetime
+from uuid import uuid4
 
 from sqlalchemy import (
     CheckConstraint,
@@ -19,6 +20,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -111,6 +113,11 @@ class VacationRequest(Base):
     def decided_by_name(self) -> str | None:
         return self.decided_by.full_name if self.decided_by else None
 
+    @property
+    def days(self) -> int:
+        """Calendar days, inclusive of both ends (weekends/holidays not excluded)."""
+        return (self.end_date - self.start_date).days + 1
+
     __table_args__ = (
         CheckConstraint("end_date >= start_date", name="end_after_start"),
         # A decided request must record who decided; a pending one must not.
@@ -143,3 +150,164 @@ class Notification(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DeductionStatus(str, enum.Enum):
+    PENDING = "pending"  # waiting for next_attempt_at
+    PROCESSING = "processing"  # a worker holds the lease
+    COMPLETED = "completed"  # People confirmed it
+    FAILED = "failed"  # People rejected it; an operator must act
+
+
+class PeopleDeduction(Base):
+    """Transactional outbox: "People must deduct these days".
+
+    Inserted in the same transaction as the approval, so neither can exist
+    without the other. app/people_worker.py delivers the rows.
+    """
+
+    __tablename__ = "people_deductions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    # RESTRICT, not CASCADE: this is a record of changes made in another system.
+    # Deleting a user or request must not silently erase it.
+    vacation_request_id: Mapped[int] = mapped_column(
+        ForeignKey("vacation_requests.id", ondelete="RESTRICT"), unique=True
+    )
+    employee_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    days: Mapped[int]
+
+    # Created once with the row and sent on EVERY attempt, including after a
+    # manual requeue. People uses it to recognize a repeated request.
+    idempotency_key: Mapped[str] = mapped_column(
+        String(64), unique=True, default=lambda: str(uuid4())
+    )
+
+    status: Mapped[DeductionStatus] = mapped_column(
+        _enum_column(DeductionStatus, "valid_deduction_status"),
+        default=DeductionStatus.PENDING,
+        server_default=DeductionStatus.PENDING.value,
+    )
+    attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+    last_error_code: Mapped[str | None] = mapped_column(String(50))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    # When the job reached 'completed' or 'failed'.
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    # The lease: who is working on this row, and until when others stay away.
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    locked_by: Mapped[str | None] = mapped_column(String(36))
+
+    employee: Mapped[User] = relationship()
+    vacation_request: Mapped[VacationRequest] = relationship()
+    requeues: Mapped[list["PeopleDeductionRequeue"]] = relationship(
+        order_by="PeopleDeductionRequeue.id", viewonly=True
+    )
+
+    @property
+    def employee_name(self) -> str:
+        return self.employee.full_name
+
+    @property
+    def start_date(self) -> date:
+        return self.vacation_request.start_date
+
+    @property
+    def end_date(self) -> date:
+        return self.vacation_request.end_date
+
+    __table_args__ = (
+        CheckConstraint("days > 0", name="positive_deduction_days"),
+        CheckConstraint("attempts >= 0", name="nonnegative_deduction_attempts"),
+        # 'processing' without a lease could never be reclaimed: a stranded job.
+        CheckConstraint(
+            "(status = 'processing') = (locked_until IS NOT NULL) AND (status = 'processing') = (locked_by IS NOT NULL)",
+            name="lease_matches_status",
+        ),
+        CheckConstraint(
+            "status <> 'completed' OR processed_at IS NOT NULL", name="completed_has_processed_at"
+        ),
+        # Partial indexes: only open jobs, so they stay small as history grows.
+        Index(
+            "ix_people_deductions_due",
+            "next_attempt_at",
+            "id",
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index(
+            "ix_people_deductions_leases",
+            "locked_until",
+            postgresql_where=text("status = 'processing'"),
+        ),
+    )
+
+
+class PeopleDeductionRequeue(Base):
+    """Audit record: an operator sent a failed deduction back to the worker."""
+
+    __tablename__ = "people_deduction_requeues"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    deduction_id: Mapped[int] = mapped_column(
+        ForeignKey("people_deductions.id", ondelete="RESTRICT"), index=True
+    )
+    operator_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    reason: Mapped[str] = mapped_column(Text)
+    previous_error_code: Mapped[str | None] = mapped_column(String(50))
+    previous_error: Mapped[str | None] = mapped_column(Text)
+    previous_attempts: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    operator: Mapped[User] = relationship()
+
+    @property
+    def operator_name(self) -> str:
+        return self.operator.full_name
+
+    __table_args__ = (CheckConstraint("trim(reason) <> ''", name="reason_not_blank"),)
+
+
+class ReconciliationResolution(str, enum.Enum):
+    ALREADY_ACCOUNTED = "already_accounted"  # People has these days: nothing to do
+    NOT_ACCOUNTED = "not_accounted"  # People doesn't: an outbox entry was created
+
+
+class PeopleReconciliation(Base):
+    """What an operator verified about a vacation approved before the outbox existed."""
+
+    __tablename__ = "people_reconciliations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vacation_request_id: Mapped[int] = mapped_column(
+        ForeignKey("vacation_requests.id", ondelete="RESTRICT"), unique=True
+    )
+    operator_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    resolution: Mapped[ReconciliationResolution] = mapped_column(
+        _enum_column(ReconciliationResolution, "reconciliation_resolution")
+    )
+    evidence: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (CheckConstraint("trim(evidence) <> ''", name="evidence_not_blank"),)
+
+
+class WorkerHeartbeat(Base):
+    """Last sign of life per background worker, whichever instance it came from."""
+
+    __tablename__ = "worker_heartbeats"
+
+    worker_name: Mapped[str] = mapped_column(String(50), primary_key=True)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

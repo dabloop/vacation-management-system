@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_db
 from app.errors import DomainError
-from app.routers import auth, calendar, notifications, vacation_requests
+from app.routers import auth, calendar, notifications, people_deductions, vacation_requests
 
 settings = get_settings()
 logging.basicConfig(
@@ -53,6 +53,7 @@ app.include_router(auth.router)
 app.include_router(vacation_requests.router)
 app.include_router(calendar.router)
 app.include_router(notifications.router)
+app.include_router(people_deductions.router)
 
 
 @app.get("/health/live", tags=["meta"])

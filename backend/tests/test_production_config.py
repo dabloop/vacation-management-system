@@ -68,6 +68,41 @@ def test_production_seed_needs_opt_in_and_strong_password():
     assert _settings(seed_demo_data=True, demo_password="long-enough-pw").demo_password_or_raise()
 
 
+@pytest.mark.parametrize(
+    "overrides, message",
+    [
+        ({}, "PEOPLE_API_URL is not set"),
+        ({"people_api_url": "not a url"}, "valid http"),
+        ({"people_api_url": "http://people.example.com"}, "https://"),
+        ({"people_api_url": "https://localhost:8001"}, "local address or the mock"),
+        ({"people_api_url": "https://127.0.0.1"}, "local address or the mock"),
+        ({"people_api_url": "https://people-mock:8001"}, "local address or the mock"),
+        ({"people_api_url": "https://u:p@people.example.com"}, "credentials"),
+        ({"people_api_url": "https://p.example.com", "people_timeout_seconds": 50}, "PEOPLE_LEASE_SECONDS"),
+    ],
+)
+def test_people_worker_rejects_bad_production_settings(overrides, message):
+    with pytest.raises(RuntimeError, match=message):
+        _settings(**{"people_api_url": None, **overrides}).validate_for_people_worker()
+
+
+def test_people_worker_accepts_a_real_url_and_hides_the_token():
+    settings = _settings(people_api_url="https://people.example.com", people_api_token="s3cret")
+    settings.validate_for_people_worker()
+    assert "s3cret" not in repr(settings)
+
+
+def test_people_url_has_no_default_even_in_development():
+    with pytest.raises(RuntimeError, match="PEOPLE_API_URL is not set"):
+        Settings(_env_file=None, people_api_url="").validate_for_people_worker()
+    Settings(_env_file=None, people_api_url="http://localhost:8001").validate_for_people_worker()
+
+
+def test_api_starts_without_the_people_integration():
+    """Approvals must keep working (and queueing) while People isn't configured."""
+    _settings(people_api_url=None).validate_for_api()
+
+
 class FlakyPublisher:
     def __init__(self, failures: int):
         self.failures, self.calls = failures, 0
