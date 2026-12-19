@@ -17,7 +17,7 @@ import {
 import { useState } from 'react'
 import { NavLink, Outlet } from 'react-router'
 
-import { useAllRequests } from '../api/queries'
+import { useAllRequests, useDeductionSummary } from '../api/queries'
 import { useAuth } from '../auth/AuthContext'
 import { colors } from '../theme'
 import { NotificationsMenu } from './NotificationsMenu'
@@ -60,11 +60,13 @@ function NavItem({ to, label, badge }: { to: string; label: string; badge?: numb
 
 function ManagerNav() {
   const { data } = useAllRequests()
+  const { data: deductions } = useDeductionSummary()
   const pending = data?.filter((r) => r.status === 'pending').length
   return (
     <>
       <NavItem to="/requests" label="Requests" badge={pending || undefined} />
       <NavItem to="/calendar" label="Calendar" />
+      <NavItem to="/deductions" label="Deductions" badge={deductions?.failed || undefined} />
     </>
   )
 }

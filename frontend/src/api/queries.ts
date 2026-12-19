@@ -4,13 +4,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { api } from './client'
-import type { AppNotification, NewVacationRequest, VacationRequest } from './types'
+import type {
+  AppNotification,
+  Deduction,
+  DeductionStatus,
+  DeductionSummary,
+  NewVacationRequest,
+  VacationRequest,
+} from './types'
 
 export const keys = {
   myRequests: ['requests', 'mine'] as const,
   allRequests: ['requests', 'all'] as const,
   calendar: (from: string, to: string) => ['calendar', from, to] as const,
   notifications: ['notifications'] as const,
+  deductions: ['deductions'] as const,
 }
 
 export function useMyRequests() {
@@ -74,5 +82,34 @@ export function useMarkNotificationsRead() {
   return useMutation({
     mutationFn: () => api<void>('/notifications/read-all', { method: 'POST' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.notifications }),
+  })
+}
+
+export function useDeductionSummary() {
+  return useQuery({
+    queryKey: [...keys.deductions, 'summary'],
+    queryFn: () => api<DeductionSummary>('/ops/people-deductions/summary'),
+    refetchInterval: 15_000, // the worker changes these in the background
+  })
+}
+
+export function useDeductions(status: DeductionStatus) {
+  return useQuery({
+    queryKey: [...keys.deductions, 'list', status],
+    queryFn: () => api<Deduction[]>(`/ops/people-deductions?status=${status}`),
+    refetchInterval: 15_000,
+  })
+}
+
+export function useRequeueDeduction() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, reason }: { id: number; reason: string }) =>
+      api<Deduction>(`/ops/people-deductions/${id}/requeue`, {
+        method: 'POST',
+        // The dialog makes the manager confirm that the cause was fixed.
+        body: { reason, acknowledge_business_rejection: true },
+      }),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.deductions }),
   })
 }

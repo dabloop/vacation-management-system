@@ -44,3 +44,30 @@ export interface AppNotification {
   created_at: string
   read_at: string | null
 }
+
+export type DeductionStatus = 'pending' | 'processing' | 'completed' | 'failed'
+
+/** Delivery of one approved vacation to the People system. */
+export interface Deduction {
+  id: number
+  vacation_request_id: number
+  employee_id: number
+  employee_name: string
+  start_date: string
+  end_date: string
+  days: number
+  status: DeductionStatus
+  attempts: number
+  last_error_code: string | null
+  last_error: string | null
+  next_attempt_at: string
+  processed_at: string | null
+  created_at: string
+}
+
+export interface DeductionSummary extends Record<DeductionStatus, number> {
+  oldest_pending_age_seconds: number | null
+  retrying: number
+  max_attempts: number
+  worker_last_seen_seconds_ago: number | null
+}
