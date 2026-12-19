@@ -15,6 +15,7 @@
 | API | Render web service (Docker) | `render.yaml`, `backend/Dockerfile` |
 | Worker | Render background worker (same image) | `render.yaml` (`dockerCommand: python -m app.worker`) |
 | Migrations + demo seed | Render pre-deploy command of the API | `render.yaml` (`preDeployCommand`) |
+| People worker | Render background worker (paid file) or a process in the API container (free file) | `dockerCommand: python -m app.people_worker`, `backend/start-all.sh` |
 | PostgreSQL 17 | Render Postgres | `render.yaml` (`databases:`) |
 | RabbitMQ | CloudAMQP | URL entered in Render (secret) |
 
@@ -22,8 +23,8 @@
 
 | File | Cost | Layout | Migrations |
 |---|---|---|---|
-| `render.yaml` (default, **free demo**) | $0 | ONE free web service runs the API and the worker as two processes (`backend/start-all.sh`, the worker is restarted if it exits) + free Postgres 17 | at container start, before the API starts; a Postgres advisory lock prevents concurrent runs |
-| `render.production.yaml` | about $20/month | separate API web service + background worker + paid Postgres with backups | pre-deploy command, once per deploy |
+| `render.yaml` (default, **free demo**) | $0 | ONE free web service runs the API, the notification worker and the People worker (`backend/start-all.sh`, workers are restarted if they exit) + free Postgres 17 | at container start, before the API starts; a Postgres advisory lock prevents concurrent runs |
+| `render.production.yaml` | about $27/month | separate API web service + two background workers + paid Postgres with backups | pre-deploy command, once per deploy |
 
 Free limits: the service sleeps after about 15 minutes without traffic (the next request takes about 1 minute to wake it), and the free database is deleted after 30 days. To use the production layout, enter `render.production.yaml` in the **Blueprint Path** field when creating the Blueprint. Everything below applies to both; where the free file differs, it says so.
 
@@ -32,7 +33,7 @@ Local development is unchanged: `docker compose up --build` (see README). `docke
 ## Cost (approximate, check the dashboards)
 
 - `render.yaml`: $0 (Render free plan; CloudAMQP and Cloudflare Pages free plans).
-- `render.production.yaml`: API Starter + Worker Starter + Postgres `basic-256mb`, roughly $20/month, billed pro rata. Delete the services and the database when you're done.
+- `render.production.yaml`: API Starter + 2 × Worker Starter + Postgres `basic-256mb`, roughly $27/month, billed pro rata. Delete the services and the database when you're done.
 
 ## Order of steps
 
@@ -101,6 +102,19 @@ With `ENVIRONMENT=production`, a process refuses to start, with a readable error
 - `SEED_DEMO_DATA=true` without a `DEMO_PASSWORD` of at least 8 characters (pre-deploy seed).
 
 > **Security note:** an earlier commit had a hardcoded JWT secret in `backend/app/config.py`. It's in the git history, so treat it as public. It has been removed, production rejects it, and Render generates a new one.
+
+## People service (vacation balances)
+
+**Not connected yet: the real People API's URL, credentials and contract are needed.** Read [docs/PEOPLE_INTEGRATION.md](docs/PEOPLE_INTEGRATION.md) first. Never deploy `people_mock`, or point production at it; both are refused at startup.
+
+| Variable | Where | Value |
+|---|---|---|
+| `PEOPLE_API_URL` | free file: vacation-api. Paid file: vacation-people-worker | `https://` URL of the real service |
+| `PEOPLE_API_TOKEN` | same service | bearer token, if People requires one |
+
+- **An existing Blueprint doesn't ask for new `sync: false` variables.** Add them by hand under the service's **Environment**.
+- While `PEOPLE_API_URL` is empty, everything else works. Deductions wait in `people_deductions`, the log says `PEOPLE_API_URL is not set`, and the Deductions page says the worker never ran.
+- Once it's set, the worker sends **all** waiting jobs. Check them on the Deductions page first.
 
 ## 3. Cloudflare Pages (frontend)
 
