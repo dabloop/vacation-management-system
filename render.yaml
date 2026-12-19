@@ -1,5 +1,6 @@
-# Render Blueprint, FREE plan (demo): API + notification worker in ONE free web
-# service (two processes, see backend/start-all.sh) + free PostgreSQL 17.
+# Render Blueprint, FREE plan (demo): API + notification worker + People worker in
+# ONE free web service (see backend/start-all.sh) + free PostgreSQL 17.
+# Without PEOPLE_API_URL the People worker doesn't start: deductions stay queued.
 # RabbitMQ is on CloudAMQP; the frontend is on Cloudflare Pages.
 # Free limits: the service sleeps after ~15 min without traffic (first request
 # then takes ~1 min) and the free database expires after 30 days.
@@ -48,4 +49,8 @@ services:
       - key: SEED_DEMO_DATA
         value: "true"
       - key: DEMO_PASSWORD            # demo accounts' password (min 8 chars)
+        sync: false
+      - key: PEOPLE_API_URL           # https:// URL of the REAL People service (never the mock)
+        sync: false
+      - key: PEOPLE_API_TOKEN         # bearer token, if People requires one
         sync: false

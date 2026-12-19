@@ -1,4 +1,4 @@
-# Render Blueprint: API + notification worker + PostgreSQL 17.
+# Render Blueprint: API + notification worker + People worker + PostgreSQL 17.
 # RabbitMQ is hosted on CloudAMQP; the frontend is on Cloudflare Pages.
 # Step-by-step guide: DEPLOYMENT.md. Values marked `sync: false` are entered
 # in the Render dashboard when the Blueprint is created (never committed).
@@ -76,4 +76,37 @@ services:
           name: vacation-db
           property: connectionString
       - key: RABBITMQ_URL             # same CloudAMQP URL as the API
+        sync: false
+
+  # ---- People worker (delivers vacation deductions) --------------------------
+  # Exits with a clear error if PEOPLE_API_URL is missing, not https, or the mock,
+  # so a wrong setup shows up as a failed deploy. Jobs wait in Postgres meanwhile.
+  - type: worker
+    name: vacation-people-worker
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerCommand: python -m app.people_worker
+    plan: starter
+    region: frankfurt
+    autoDeploy: true
+    buildFilter:
+      paths: ["backend/**"]
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      - key: DATABASE_URL
+        fromDatabase:
+          name: vacation-db
+          property: connectionString
+      - key: RABBITMQ_URL             # not used here, but the shared settings require it
+        fromService:
+          type: web
+          name: vacation-api
+          envVarKey: RABBITMQ_URL
+      - key: PEOPLE_API_URL           # https:// URL of the REAL People service (never the mock)
+        sync: false
+      - key: PEOPLE_API_TOKEN         # bearer token, if People requires one
         sync: false

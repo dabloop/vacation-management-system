@@ -1,10 +1,9 @@
 name: vacation-mgmt
 
-# Full stack:       docker compose up --build        -> http://localhost:3000
+# Full stack:       docker compose up --build -> http://localhost:3000
 # Infra only (dev): docker compose up -d postgres rabbitmq
+# LOCAL DEVELOPMENT ONLY, including people-mock. Production: DEPLOYMENT.md.
 
-# LOCAL DEVELOPMENT ONLY. Production uses render.yaml + DEPLOYMENT.md, where every
-# secret comes from the platform and no default below is used.
 x-backend-env: &backend-env
   ENVIRONMENT: development
   DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-vacation}:${POSTGRES_PASSWORD:-vacation}@postgres:5432/${POSTGRES_DB:-vacation}
@@ -12,6 +11,38 @@ x-backend-env: &backend-env
   JWT_SECRET: ${JWT_SECRET:-local-dev-only-insecure-jwt-secret-do-not-use-in-production}
 
 services:
+  # Stand-in for the company's real People system. Never deployed.
+  people-mock:
+    build: ./backend
+    command: uvicorn app.people_mock:app --host 0.0.0.0 --port 8001
+    ports:
+      - "127.0.0.1:8001:8001"  # no authentication: reachable from this machine only
+    volumes:
+      - people_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Delivers approved vacations (people_deductions) to People.
+  people-worker:
+    build: ./backend
+    command: python -m app.people_worker
+    restart: unless-stopped
+    stop_grace_period: 30s  # let the current job finish on SIGTERM
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      people-mock:
+        condition: service_healthy
+    environment:
+      <<: *backend-env
+      PEOPLE_API_URL: http://people-mock:8001
+
   postgres:
     image: postgres:17-alpine
     environment:
@@ -34,8 +65,8 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-vacation}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-vacation}
     ports:
-      - "5672:5672"    # AMQP (apps connect here)
-      - "15672:15672"  # management UI: http://localhost:15672
+      - "5672:5672"
+      - "15672:15672"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -43,7 +74,6 @@ services:
       retries: 10
 
   # One-shot job: apply migrations + seed demo data, then exit.
-  # Kept out of the API's startup so several API replicas never race to migrate.
   migrate:
     build: ./backend
     command: sh -c "alembic upgrade head && python -m app.seed"
@@ -89,3 +119,4 @@ services:
 
 volumes:
   pgdata:
+  people_data:

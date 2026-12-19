@@ -1,4 +1,5 @@
-# One image, three roles (chosen by the compose `command`): migrate, api, worker.
+# One image, several roles (chosen by the command): migrate, api, worker, people_worker
+# and, for local development only, people_mock.
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -13,8 +14,10 @@ RUN pip install -r requirements.txt
 
 COPY . .
 
-# Don't run as root inside the container.
-RUN useradd --create-home appuser
+# Don't run as root inside the container. /data holds the local People mock's SQLite file.
+RUN useradd --create-home appuser \
+    && mkdir -p /data \
+    && chown -R appuser:appuser /data
 USER appuser
 
 EXPOSE 8000
