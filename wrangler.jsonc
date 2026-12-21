@@ -1,0 +1,24 @@
+// Cloudflare Workers Builds config for the repository root.
+//
+// The Cloudflare project "vacation-management-system" is a Worker connected to
+// this repo. Workers Builds runs its deploy command (`npx wrangler deploy`) from
+// the root directory, which is the repo root unless changed in the dashboard.
+// Without a config here, wrangler fails with "Missing entry-point". This file
+// makes the root deploy work with no dashboard changes: the `build` step installs
+// and builds the React app in frontend/, then dist/ is served as static assets.
+//
+// VITE_API_URL (and the optional VITE_* vars) must be set as BUILD variables in
+// the Cloudflare dashboard; they are compiled into the bundle at build time.
+// frontend/wrangler.jsonc is the same config for a project whose root is frontend/.
+{
+  "name": "vacation-management-system",
+  "compatibility_date": "2026-12-01",
+  "build": {
+    "command": "npm ci --prefix frontend && npm run build --prefix frontend"
+  },
+  "assets": {
+    "directory": "./frontend/dist",
+    // Client-side routes (/calendar, /my-requests...) fall back to index.html.
+    "not_found_handling": "single-page-application"
+  }
+}
