@@ -1,11 +1,15 @@
 // Cloudflare Workers (static assets) config for a Workers project whose ROOT
 // DIRECTORY is frontend/ (the repo-root wrangler.jsonc covers the default root).
-// Used when the frontend is deployed
-// as a Worker (*.workers.dev) instead of a Pages project. Build first
-// (npm run build, with VITE_API_URL set as a BUILD variable), then wrangler deploy.
+// VITE_API_URL must be set as a BUILD variable in the Cloudflare dashboard.
 {
   "name": "vacation-management-system",
   "compatibility_date": "2026-12-01",
+  // Build before every deploy/versions upload, so it works even when the
+  // Cloudflare dashboard has no build command. A dashboard build command that
+  // also runs `npm run build` only costs a second (cached) build.
+  "build": {
+    "command": "npm ci && npm run build"
+  },
   "assets": {
     "directory": "./dist",
     // Client-side routes (/calendar, /my-requests...) fall back to index.html.

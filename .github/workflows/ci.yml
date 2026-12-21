@@ -58,6 +58,11 @@ jobs:
         run: npx --yes wrangler@4 deploy --dry-run
         env:
           WRANGLER_SEND_METRICS: "false"
+      - name: Dry-run deploy (frontend/wrangler.jsonc, for a project rooted at frontend/)
+        run: rm -rf dist && npx --yes wrangler@4 deploy --dry-run
+        working-directory: frontend
+        env:
+          WRANGLER_SEND_METRICS: "false"
       - name: Lint
         run: npm run lint
         working-directory: frontend
