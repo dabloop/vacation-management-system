@@ -10,6 +10,9 @@
   "build": {
     "command": "npm ci && npm run build"
   },
+  // Required by `npx wrangler preview`, the deploy command the Cloudflare
+  // dashboard runs for this branch. Empty is fine: assets stay top level.
+  "previews": {},
   "assets": {
     "directory": "./dist",
     // Client-side routes (/calendar, /my-requests...) fall back to index.html.

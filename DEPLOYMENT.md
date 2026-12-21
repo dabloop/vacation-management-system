@@ -154,6 +154,7 @@ The repository is currently connected to a **Worker** named `vacation-management
 - If the dashboard's root directory is set to `frontend` instead, `frontend/wrangler.jsonc` is used; it also builds by itself (`npm ci && npm run build`).
 - **Build variables** (Settings → Build → Variables and secrets): `VITE_API_URL` (the Render API origin, e.g. `https://<your-service>.onrender.com`) and the optional `VITE_*` values below. They are compiled into the bundle, so a change needs a new build. Without `VITE_API_URL` the site loads but every API call goes to `/api` on workers.dev and fails.
 - **CORS on Render:** add the Worker URL (`https://vacation-management-system.<account-subdomain>.workers.dev`) to `CORS_ORIGINS`. Preview URLs look like `https://<version-prefix>-vacation-management-system.<account-subdomain>.workers.dev`; allow them with `CORS_ORIGIN_REGEX`, e.g. `^https://([a-z0-9-]+-)?vacation-management-system\.<account-subdomain>\.workers\.dev$`.
+- This repo's Worker is actually configured (Settings → Build) with root directory `/frontend`, build command `npm run build` and deploy command `npx wrangler preview` (Worker Previews, open beta). That command refuses a config without a `previews` block, which is why every preview build failed after a successful build; `frontend/wrangler.jsonc` now has `"previews": {}`.
 - CI (`.github/workflows/ci.yml`) runs the same `wrangler deploy --dry-run` from the repo root, so a broken Cloudflare build shows up there too.
 
 ## 4. Fix the cross-origin link if needed
