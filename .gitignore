@@ -14,6 +14,11 @@ dist/
 .env
 !.env.example
 
+# Archives and local databases
+*.zip
+*.db
+*.sqlite3
+
 # Editors / OS
 .vscode/
 .idea/

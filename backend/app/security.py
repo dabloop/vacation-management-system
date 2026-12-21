@@ -38,6 +38,15 @@ def verify_password(plain: str, hashed: str | None) -> bool:
     return _password_hash.verify(plain, hashed)
 
 
+def _secret() -> str:
+    # Defense in depth: main.py already refuses to start without a secret,
+    # but never sign or verify with an empty key (e.g. from a script).
+    secret = get_settings().jwt_secret
+    if not secret:
+        raise RuntimeError("JWT_SECRET is not set")
+    return secret
+
+
 def create_access_token(user_id: int, expires_in: timedelta | None = None) -> str:
     settings = get_settings()
     now = datetime.now(UTC)
@@ -46,10 +55,10 @@ def create_access_token(user_id: int, expires_in: timedelta | None = None) -> st
         "iat": now,
         "exp": now + (expires_in or timedelta(minutes=settings.jwt_expire_minutes)),
     }
-    return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
+    return jwt.encode(payload, _secret(), algorithm=ALGORITHM)
 
 
 def decode_access_token(token: str) -> dict[str, Any]:
     """Raises jwt.InvalidTokenError (bad signature, expired, malformed...)."""
     # algorithms=[...] is required: never let the token header pick the algorithm.
-    return jwt.decode(token, get_settings().jwt_secret, algorithms=[ALGORITHM])
+    return jwt.decode(token, _secret(), algorithms=[ALGORITHM])

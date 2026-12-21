@@ -11,6 +11,8 @@ RabbitMQ basics:
 
 import json
 import logging
+import time
+from collections.abc import Callable
 from typing import Any, Protocol
 
 import pika
@@ -35,9 +37,11 @@ class RabbitPublisher:
     """
 
     def __init__(self, url: str):
+        # amqp:// and amqps:// (TLS, used by hosted brokers) both work here.
         self._params = pika.URLParameters(url)
         self._params.socket_timeout = 5
-        self._params.connection_attempts = 2
+        self._params.blocked_connection_timeout = 10  # broker under memory/disk alarm
+        self._params.connection_attempts = 1  # retries are done by publish_safely
 
     def publish(self, queue: str, event: dict[str, Any]) -> None:
         with pika.BlockingConnection(self._params) as connection:
@@ -71,17 +75,43 @@ def request_decided_event(req: VacationRequest) -> dict[str, Any]:
     }
 
 
-def publish_safely(publisher: EventPublisher, queue: str, event: dict[str, Any]) -> None:
-    """Runs as a background task AFTER the response was sent.
+PUBLISH_RETRY_DELAYS = (0.5, 2.0, 5.0)  # seconds between attempts (4 attempts in total)
 
-    The decision is already committed in Postgres. If RabbitMQ is down, we log
-    loudly but don't fail: the source of truth (the DB) is correct, only the
-    notification is lost. This is the "dual write" problem; the robust fix is
-    the Transactional Outbox pattern (write the event to an `outbox` table in
-    the same DB transaction, and a relay publishes it later, with retries).
+
+def publish_safely(
+    publisher: EventPublisher,
+    queue: str,
+    event: dict[str, Any],
+    *,
+    retry_delays: tuple[float, ...] = PUBLISH_RETRY_DELAYS,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Runs as a background task AFTER the response was sent. Returns True if published.
+
+    The decision is already committed in Postgres. If RabbitMQ is unreachable
+    we retry a few times with backoff (covers broker restarts, network blips
+    and hosted-broker failovers). If it's still down we log loudly but don't
+    fail: the source of truth (the DB) is correct, only the notification is
+    lost. This is the "dual write" problem; the robust fix is the
+    Transactional Outbox pattern (write the event to an `outbox` table in the
+    same DB transaction, and a relay publishes it later, with retries).
     """
-    try:
-        publisher.publish(queue, event)
-        log.info("Published %s for request %s", event.get("type"), event.get("request_id"))
-    except Exception:
-        log.exception("Failed to publish %s for request %s", event.get("type"), event.get("request_id"))
+    rid = event.get("request_id")
+    for attempt, delay in enumerate((*retry_delays, None), start=1):
+        try:
+            publisher.publish(queue, event)
+            log.info("Published %s for request %s (attempt %d)", event.get("type"), rid, attempt)
+            return True
+        except Exception as exc:
+            if delay is None:
+                log.exception(
+                    "NOTIFICATION LOST: failed to publish %s for request %s after %d attempts",
+                    event.get("type"), rid, attempt,
+                )
+                return False
+            log.warning(
+                "Publish of %s for request %s failed (attempt %d: %s), retrying in %.1fs",
+                event.get("type"), rid, attempt, exc.__class__.__name__, delay,
+            )
+            sleep(delay)
+    return False  # unreachable; keeps type checkers happy

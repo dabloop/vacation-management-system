@@ -8,7 +8,12 @@ import { homePathFor } from '../auth/guards'
 import { Logo } from '../components/AppLayout'
 import { colors } from '../theme'
 
-const DEMO_PASSWORD = 'password123'
+// Build-time settings (see DEPLOYMENT.md). Defaults keep the local experience:
+// panel visible, password123. A production build can hide the panel
+// (VITE_SHOW_DEMO_ACCOUNTS=false) or show the deployed demo password.
+// Anything VITE_* is public: only put a password here that is meant to be public.
+const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD || 'password123'
+const SHOW_DEMO_ACCOUNTS = import.meta.env.VITE_SHOW_DEMO_ACCOUNTS !== 'false'
 const DEMO_ACCOUNTS = [
   { name: 'Ronit Shapira', email: 'manager@company.test', role: 'Manager' },
   { name: 'Noa Levi', email: 'noa@company.test', role: 'Employee' },
@@ -146,6 +151,7 @@ export function LoginPage() {
             </Stack>
           </Box>
 
+          {SHOW_DEMO_ACCOUNTS && (
           <Paper variant="outlined" sx={{ mt: 4, p: 2 }}>
             <Typography sx={{ fontWeight: 600, mb: 0.5 }}>Demo accounts</Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
@@ -168,6 +174,7 @@ export function LoginPage() {
               ))}
             </Stack>
           </Paper>
+          )}
         </Box>
       </Box>
     </Box>

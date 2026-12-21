@@ -4,11 +4,14 @@ import threading
 from datetime import date, timedelta
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
+from app import people_worker
 from app.db import SessionLocal
 from app.errors import ConflictError
 from app.messaging import REQUEST_DECIDED_QUEUE
-from app.models import RequestStatus, Role, VacationRequest
+from app.models import PeopleDeduction, RequestStatus, Role, VacationRequest
+from app.people_client import PeoplePermanentError
 from app.services import vacation_requests as service
 
 
@@ -85,6 +88,10 @@ def test_concurrent_decisions_exactly_one_wins(make_user, pending_request):
     for round_no in range(10):
         if round_no:  # reset to pending for the next round
             with SessionLocal() as s:
+                s.query(PeopleDeduction).filter_by(
+                    vacation_request_id=pending_request.id
+                ).delete()
+
                 s.query(VacationRequest).filter_by(id=pending_request.id).update(
                     {"status": RequestStatus.PENDING, "decided_by_id": None, "decided_at": None}
                 )
@@ -112,5 +119,58 @@ def test_concurrent_decisions_exactly_one_wins(make_user, pending_request):
         winner = results.index("won")
         with SessionLocal() as s:
             final = s.get(VacationRequest, pending_request.id)
+            
             assert final.status == decisions[winner]
             assert final.decided_by_id == managers[winner].id
+            # Exactly one outbox entry, and only if "approve" won.
+            outbox = s.query(PeopleDeduction).filter_by(vacation_request_id=pending_request.id).count()
+            assert outbox == (1 if final.status == RequestStatus.APPROVED else 0)
+
+
+
+def test_approval_creates_people_deduction(
+    client, manager, employee, auth_headers, pending_request, db
+):
+    res = client.post(
+        f"/requests/{pending_request.id}/approve",
+        headers=auth_headers(manager),
+    )
+
+    assert res.status_code == 200
+
+    deduction = db.query(PeopleDeduction).filter_by(
+        vacation_request_id=pending_request.id
+    ).one()
+
+    assert deduction.employee_id == employee.id
+    assert deduction.days == 3
+    assert deduction.status == "pending"
+    assert deduction.attempts == 0
+
+
+def test_rejection_creates_no_deduction(client, manager, auth_headers, pending_request, db):
+    res = client.post(f"/requests/{pending_request.id}/reject", headers=auth_headers(manager))
+    assert res.status_code == 200
+    assert db.query(PeopleDeduction).count() == 0
+
+
+def test_approval_rolls_back_if_the_outbox_insert_fails(manager, pending_request, db):
+    """Approval and outbox entry share one transaction: both or neither."""
+    # A row that is already there makes the insert hit the UNIQUE constraint.
+    db.add(PeopleDeduction(vacation_request_id=pending_request.id, employee_id=pending_request.employee_id, days=1))
+    db.commit()
+    with SessionLocal() as s, pytest.raises(IntegrityError):
+        service.decide(s, pending_request.id, manager, RequestStatus.APPROVED)
+    with SessionLocal() as s:
+        assert s.get(VacationRequest, pending_request.id).status == RequestStatus.PENDING
+
+
+def test_people_rejection_never_changes_the_approval(client, manager, auth_headers, pending_request):
+    class Rejecting:
+        def deduct_days(self, **_):
+            raise PeoplePermanentError("insufficient_balance", "rejected")
+
+    client.post(f"/requests/{pending_request.id}/approve", headers=auth_headers(manager))
+    assert people_worker.process_deduction(people_worker.claim_next_deduction(), Rejecting()) == "failed"
+    with SessionLocal() as s:
+        assert s.get(VacationRequest, pending_request.id).status == RequestStatus.APPROVED

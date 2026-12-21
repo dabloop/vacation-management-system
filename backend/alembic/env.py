@@ -2,6 +2,7 @@ from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config
 from sqlalchemy import pool
+from sqlalchemy import text
 
 from alembic import context
 
@@ -12,7 +13,8 @@ config = context.config
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep other loggers alive when migrations run inside another process (tests).
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # add your model's MetaData object here
 # for 'autogenerate' support
@@ -22,7 +24,9 @@ from app import models  # noqa: F401  (import registers all tables on Base.metad
 from app.config import get_settings
 from app.db import Base
 
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+# "%" must be doubled: alembic's config uses ConfigParser interpolation, and
+# URL-encoded passwords from managed databases can contain "%".
+config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
 
 # Autogenerate compares this metadata (our models) to the live DB schema.
 target_metadata = Base.metadata
@@ -71,6 +75,12 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        # Session-level advisory lock: if two processes start migrating at the
+        # same time (e.g. two instances booting), the second waits here and then
+        # finds nothing left to do. Released when the connection closes.
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SELECT pg_advisory_lock(7262001)"))
+            connection.commit()
         context.configure(
             connection=connection, target_metadata=target_metadata
         )

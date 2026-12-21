@@ -1,7 +1,10 @@
 // Thin fetch wrapper: adds the JWT, parses JSON, turns errors into ApiError.
 
-const BASE_URL = import.meta.env.VITE_API_URL ?? '/api'
+// Production (Cloudflare Pages): VITE_API_URL = full API origin, set at build time.
+// Local dev and the Docker/nginx setup: unset, so same-origin /api is used.
+const BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '')
 const TOKEN_KEY = 'timeoff.token'
+const REQUEST_TIMEOUT_MS = 70_000
 
 export class ApiError extends Error {
   readonly status: number
@@ -55,21 +58,42 @@ export async function api<T>(
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
   if (token) headers.Authorization = `Bearer ${token}`
 
+  // Without a deadline, a request lost on a weak mobile connection never settles
+  // and the UI spins forever. The limit still allows a free-tier API that is
+  // waking up from sleep (about a minute).
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   let res: Response
   try {
     res = await fetch(`${BASE_URL}${path}`, {
       method: options.method ?? 'GET',
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal,
     })
   } catch {
-    throw new ApiError(0, "Can't reach the server. Check that the API is running and try again.")
+    clearTimeout(timer)
+    if (controller.signal.aborted) {
+      throw new ApiError(
+        0,
+        "The server didn't answer in time. Your connection may be slow, or the server is waking up. Please try again.",
+      )
+    }
+    throw new ApiError(0, "Can't reach the server. Check your internet connection and try again.")
   }
 
   if (res.status === 401 && token) onUnauthorized?.()
-  if (res.status === 204) return undefined as T
+  if (res.status === 204) {
+    clearTimeout(timer)
+    return undefined as T
+  }
 
+  // The deadline also covers reading the body, which can stall the same way.
   const body: unknown = await res.json().catch(() => null)
+  clearTimeout(timer)
+  if (body === null && controller.signal.aborted) {
+    throw new ApiError(0, "The server didn't answer in time. Your connection may be slow. Please try again.")
+  }
   if (!res.ok) throw new ApiError(res.status, errorMessage(res.status, body))
   return body as T
 }
